@@ -279,13 +279,13 @@ func TestRespInterface(t *testing.T) {
 
 // TestBaseRespWithErrorCode verifies that error responses are correctly parsed.
 func TestBaseRespWithErrorCode(t *testing.T) {
-	raw := `{"code":904,"message":"Database not exist","action":"query","req_id":5,"timing":10}`
+	raw := `{"code":904,"message":"Database does not exist","action":"query","req_id":5,"timing":10}`
 
 	var resp BaseResp
 	err := json.Unmarshal([]byte(raw), &resp)
 	assert.NoError(t, err)
 	assert.Equal(t, 904, resp.GetCode())
-	assert.Equal(t, "Database not exist", resp.GetMessage())
+	assert.Equal(t, "Database does not exist", resp.GetMessage())
 	assert.Equal(t, uint64(5), resp.GetReqID())
 }
 
