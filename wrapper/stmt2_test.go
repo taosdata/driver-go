@@ -6934,3 +6934,123 @@ func TestToUnsafeBytes(t *testing.T) {
 		t.Fatalf(`[]bytes(%s) doesnt equal to %s `, s, s)
 	}
 }
+
+// TestStmt2BindLargeBlob tests stmt2 insert and query with a BLOB value larger
+// than the previous 4MB limit, which is supported since the max BLOB length was
+// raised to 16MB (TSDB_MAX_BLOB_LEN = 16777216).
+func TestStmt2BindLargeBlob(t *testing.T) {
+	_, ok := os.LookupEnv("TD_3360_TEST")
+	if ok {
+		t.Skip("Skip 3.3.6.0 test")
+	}
+	conn, err := TaosConnect("", "root", "taosdata", "", 0)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer TaosClose(conn)
+	defer func() {
+		err = exec(conn, "drop database if exists test_stmt2_large_blob")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+	}()
+	err = exec(conn, "create database if not exists test_stmt2_large_blob precision 'ms' keep 36500")
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	err = exec(conn, "use test_stmt2_large_blob")
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	err = exec(conn, "drop table if exists t_large_blob")
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	err = exec(conn, "create table if not exists t_large_blob(ts timestamp, v blob)")
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	now := time.Now().Round(time.Millisecond)
+	// 5MB exceeds the old 4MB BLOB limit and must fit into the new 16MB limit.
+	// Fill with deterministic content so the queried value can be verified.
+	blobData := make([]byte, 5*1024*1024)
+	for i := range blobData {
+		blobData[i] = byte(i % 256)
+	}
+	caller := NewStmtCallBackTest()
+	handler := cgo.NewHandle(caller)
+	insertStmt := TaosStmt2Init(conn, 0xcc123, false, false, handler)
+	code := TaosStmt2Prepare(insertStmt, "insert into t_large_blob values(?, ?)")
+	if code != 0 {
+		errStr := TaosStmt2Error(insertStmt)
+		err = taosError.NewError(code, errStr)
+		t.Error(err)
+		return
+	}
+	isInsert, code := TaosStmt2IsInsert(insertStmt)
+	if code != 0 {
+		errStr := TaosStmt2Error(insertStmt)
+		err = taosError.NewError(code, errStr)
+		t.Error(err)
+		return
+	}
+	assert.True(t, isInsert)
+	code, count, cfields := TaosStmt2GetFields(insertStmt)
+	if code != 0 {
+		errStr := TaosStmt2Error(insertStmt)
+		err = taosError.NewError(code, errStr)
+		t.Error(err)
+		return
+	}
+	defer TaosStmt2FreeFields(insertStmt, cfields)
+	assert.Equal(t, 2, count)
+	fields := Stmt2ParseAllFields(count, cfields)
+	params := []*stmt.TaosStmt2BindData{{
+		Cols: [][]driver.Value{
+			{now},
+			{blobData},
+		},
+	}}
+	err = TaosStmt2BindParam(insertStmt, true, params, fields, -1)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	code = TaosStmt2Exec(insertStmt)
+	if code != 0 {
+		errStr := TaosStmt2Error(insertStmt)
+		err = taosError.NewError(code, errStr)
+		t.Error(err)
+		return
+	}
+	r := <-caller.ExecResult
+	if r.n != 0 {
+		errStr := TaosStmt2Error(insertStmt)
+		err = taosError.NewError(r.n, errStr)
+		t.Error(err)
+		return
+	}
+	assert.Equal(t, 1, r.affected)
+	code = TaosStmt2Close(insertStmt)
+	if code != 0 {
+		errStr := TaosStmt2Error(insertStmt)
+		err = taosError.NewError(code, errStr)
+		t.Error(err)
+		return
+	}
+	result, err := query(conn, "select * from t_large_blob order by ts asc")
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	expectValue := [][]driver.Value{
+		{now, blobData},
+	}
+	assert.Equal(t, expectValue, result)
+}
