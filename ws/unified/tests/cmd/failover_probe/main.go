@@ -86,8 +86,8 @@ func main() {
 		os.Exit(2)
 	}
 	cfg := connector.Config()
-	cfg.ReadTimeout = 2 * time.Second
-	cfg.WriteTimeout = 2 * time.Second
+	cfg.ReadTimeout = 10 * time.Second
+	cfg.WriteTimeout = 10 * time.Second
 	cfg.AutoReconnect = true
 	cfg.ReconnectIntervalMs = 50
 	cfg.ReconnectRetryCount = 80
