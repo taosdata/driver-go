@@ -31,6 +31,7 @@ STMT_CORE_PATTERN='TestStmtDisconnectFixedBehavior|TestStmtResponseBeforeServerC
 STMT_RECONNECT_PATTERN='TestSTMTReconnect'
 SCHEMALESS_RECONNECT_PATTERN='TestSchemalessReconnect'
 TMQ_RECONNECT_PATTERN='TestReconnectStaleFailureDoesNotClearActiveClient|TestReconnectDeadReplacementDoesNotShortCircuit'
+TMQ_ADAPTER_CRASH_PATTERN='^TestConsumerFailoverAfterAdapterCrash$'
 
 # unified cross-failover suite
 CROSS_FAILOVER_TESTS=(
@@ -146,6 +147,7 @@ run_pkg_by_pkg() {
   go test -race ./ws/stmt -run "${STMT_CORE_PATTERN}" -count=1
   go test -race ./ws/schemaless -count=1
   go test -race ./ws/tmq -count=1
+  go test -race ./ws/unified -run "${TMQ_ADAPTER_CRASH_PATTERN}" -count=1
 }
 
 run_core_reconnect_regressions() {
@@ -180,6 +182,7 @@ run_full_integration() {
 
 run_loop_full() {
   go test -race ./ws/tmq ./ws/schemaless ./ws/stmt -count="${LOOP_COUNT}"
+  go test -race ./ws/unified -run "${TMQ_ADAPTER_CRASH_PATTERN}" -count="${LOOP_COUNT}"
   run_unified_cross_failover_loop
 }
 

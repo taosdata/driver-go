@@ -38,6 +38,12 @@ import (
 	commontmq "github.com/taosdata/driver-go/v3/common/tmq"
 )
 
+const (
+	tmqFailoverSessionTimeoutMS = "45000"
+	// Allow time for the server to expire the previous consumer and rebalance.
+	tmqFailoverWait = 60 * time.Second
+)
+
 func TestConsumerUnifiedMultiEndpointFailoverRealAdapter(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skip integration test in short mode")
@@ -45,11 +51,6 @@ func TestConsumerUnifiedMultiEndpointFailoverRealAdapter(t *testing.T) {
 	ensureTMQTaosadapterBinary(t)
 
 	ports, running := startTMQAdapters(t, 2)
-	t.Cleanup(func() {
-		for i := len(ports) - 1; i >= 0; i-- {
-			stopTMQAdapterByPort(ports[i], running)
-		}
-	})
 
 	db, table, topic := setupTMQFailoverEnv(t, ports)
 
@@ -70,7 +71,7 @@ func TestConsumerUnifiedMultiEndpointFailoverRealAdapter(t *testing.T) {
 	stopTMQAdapterByPort(ports[0], running)
 
 	require.NoError(t, execTMQSQLOnAnyPort(ports, fmt.Sprintf("insert into %s.%s values(now, 2)", db, table)))
-	msg, err := waitForTMQDataValue(consumer, 2, 20*time.Second)
+	msg, err := waitForTMQDataValue(consumer, 2, tmqFailoverWait)
 	require.NoError(t, err)
 	require.Equal(t, db, msg.DBName())
 	require.Equal(t, topic, msg.Topic())
@@ -95,6 +96,9 @@ func startTMQAdapters(t *testing.T, n int) ([]string, map[string]*exec.Cmd) {
 		port, cmd := startTaosadapterOnFreePort(t)
 		ports = append(ports, port)
 		running[port] = cmd
+		t.Cleanup(func() {
+			stopTMQAdapterByPort(port, running)
+		})
 	}
 	return ports, running
 }
@@ -152,6 +156,7 @@ func newTMQFailoverConsumer(t *testing.T, ports []string) *Consumer {
 		"ws.autoReconnect":       true,
 		"ws.reconnectIntervalMs": 50,
 		"ws.reconnectRetryCount": 60,
+		"session.timeout.ms":     tmqFailoverSessionTimeoutMS,
 	}
 	consumer, err := NewConsumer(&cfg)
 	require.NoError(t, err)

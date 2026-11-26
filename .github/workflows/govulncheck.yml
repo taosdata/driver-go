@@ -50,13 +50,7 @@ jobs:
         run: go install golang.org/x/vuln/cmd/govulncheck@latest
 
       - name: Run vulnerability scan
-        run: |
-          govulncheck -show verbose -test ./...  | tee govulncheck.out
-          if grep -q "Vulnerability #" govulncheck.out; then
-            echo "❌ Vulnerabilities found"
-            exit 1
-          fi
-          echo "✅ No vulnerabilities found"
+        run: bash .github/scripts/check-vulnerabilities.sh
 
       - name: Feishu notification
         if: failure() && github.event_name == 'schedule'

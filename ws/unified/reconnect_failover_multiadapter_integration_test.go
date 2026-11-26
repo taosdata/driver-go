@@ -353,6 +353,17 @@ func startAdapters(t *testing.T, n int) ([]string, map[string]func()) {
 
 func startAdapterOnPort(t *testing.T, port string) (func(), error) {
 	t.Helper()
+	cmd, err := startAdapterProcessOnPort(t, port)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		_ = stopCmdWithTimeout(cmd)
+	}, nil
+}
+
+func startAdapterProcessOnPort(t *testing.T, port string) (*exec.Cmd, error) {
+	t.Helper()
 	command := "taosadapter"
 	if runtime.GOOS == "windows" {
 		command = "C:\\TDengine\\taosadapter.exe"
@@ -376,9 +387,7 @@ func startAdapterOnPort(t *testing.T, port string) (func(), error) {
 				_ = stopCmdWithTimeout(cmd)
 				return nil, fmt.Errorf("taosadapter exited before ready on port %s, logs: %s", port, logs.String())
 			}
-			return func() {
-				_ = stopCmdWithTimeout(cmd)
-			}, nil
+			return cmd, nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -419,16 +428,21 @@ func stopCmdWithTimeout(cmd *exec.Cmd) error {
 	if cmd == nil || cmd.Process == nil {
 		return nil
 	}
-	_ = cmd.Process.Signal(os.Interrupt)
+	process := cmd.Process
 	done := make(chan struct{})
 	go func() {
-		_, _ = cmd.Process.Wait()
+		_ = cmd.Wait()
 		close(done)
 	}()
+	if runtime.GOOS == "windows" || process.Signal(os.Interrupt) != nil {
+		_ = process.Kill()
+		<-done
+		return nil
+	}
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		_ = cmd.Process.Kill()
+		_ = process.Kill()
 		<-done
 	}
 	return nil
