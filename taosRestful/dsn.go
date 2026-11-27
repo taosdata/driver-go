@@ -58,6 +58,7 @@ type Config struct {
 	SkipVerify         bool
 	Timezone           *time.Location // Timezone for connection, e.g., "Asia%2FShanghai" or "UTC"
 	BearerToken        string         // BearerToken for TSDB auth
+	IdleConnTimeout    time.Duration
 }
 
 // NewConfig creates a new Config and sets default values.
@@ -180,6 +181,11 @@ func parseDSNParams(cfg *Config, params string) (err error) {
 			cfg.ReadBufferSize, err = strconv.Atoi(value)
 			if err != nil {
 				return &errors.TaosError{Code: 0xffff, ErrStr: "invalid int value: " + value}
+			}
+		case "idleConnTimeout":
+			cfg.IdleConnTimeout, err = time.ParseDuration(tryUnescape(value))
+			if err != nil || cfg.IdleConnTimeout <= 0 {
+				return &errors.TaosError{Code: 0xffff, ErrStr: "idleConnTimeout must be a positive duration: " + value}
 			}
 		case "token":
 			cfg.Token = value

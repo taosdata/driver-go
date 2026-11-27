@@ -65,13 +65,17 @@ func newTaosConn(cfg *Config) (*taosConn, error) {
 		timezone:       cfg.Timezone,
 		readBufferSize: readBufferSize,
 	}
+	idleConnTimeout := cfg.IdleConnTimeout
+	if idleConnTimeout <= 0 {
+		idleConnTimeout = 90 * time.Second
+	}
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
-		IdleConnTimeout:       90 * time.Second,
+		IdleConnTimeout:       idleConnTimeout,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		DisableCompression:    cfg.DisableCompression,
@@ -129,6 +133,9 @@ func (tc *taosConn) Begin() (driver.Tx, error) {
 }
 
 func (tc *taosConn) Close() (err error) {
+	if tc.client != nil {
+		tc.client.CloseIdleConnections()
+	}
 	tc.client = nil
 	tc.url = nil
 	tc.cfg = nil
