@@ -1,3 +1,25 @@
+// Copyright (c) 2025 TAOS Data, Inc.
+//
+// SPDX-License-Identifier: MIT
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
 package common
 
 import (
@@ -136,7 +158,7 @@ func TestUnmarshalRestfulBody(t *testing.T) {
 		{
 			name: "all type",
 			args: args{
-				body:       strings.NewReader(`{"code":0,"column_meta":[["ts","TIMESTAMP",8],["c1","BOOL",1],["c2","TINYINT",1],["c3","SMALLINT",2],["c4","INT",4],["c5","BIGINT",8],["c6","TINYINT UNSIGNED",1],["c7","SMALLINT UNSIGNED",2],["c8","INT UNSIGNED",4],["c9","BIGINT UNSIGNED",8],["c10","FLOAT",4],["c11","DOUBLE",8],["c12","VARCHAR",20],["c13","NCHAR",20],["c14","VARBINARY",20],["c15","GEOMETRY",100],["c16","DECIMAL(20,4)",16],["c17","DECIMAL(10,4)",8],["c18","BLOB",4194304],["info","JSON",4095]],"data":[["2025-03-20T09:11:11.634Z",true,1,1,1,1,1,1,1,1,1,1,"test_binary","test_nchar","76617262696e617279","010100000000000000000059400000000000005940","-123.4000","1234.5600","626c6f62",{"a":1}],["2025-03-20T09:11:12.634Z",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,{"a":1}]],"rows":2}`),
+				body:       strings.NewReader(`{"code":0,"column_meta":[["ts","TIMESTAMP",8],["c1","BOOL",1],["c2","TINYINT",1],["c3","SMALLINT",2],["c4","INT",4],["c5","BIGINT",8],["c6","TINYINT UNSIGNED",1],["c7","SMALLINT UNSIGNED",2],["c8","INT UNSIGNED",4],["c9","BIGINT UNSIGNED",8],["c10","FLOAT",4],["c11","DOUBLE",8],["c12","VARCHAR",20],["c13","NCHAR",20],["c14","VARBINARY",20],["c15","GEOMETRY",100],["c16","DECIMAL(20,4)",16],["c17","DECIMAL(10,4)",8],["c18","BLOB",16777216],["info","JSON",4095]],"data":[["2025-03-20T09:11:11.634Z",true,1,1,1,1,1,1,1,1,1,1,"test_binary","test_nchar","76617262696e617279","010100000000000000000059400000000000005940","-123.4000","1234.5600","626c6f62",{"a":1}],["2025-03-20T09:11:12.634Z",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,{"a":1}]],"rows":2}`),
 				bufferSize: 1024,
 			},
 			want: &TDEngineRestfulResp{
@@ -206,7 +228,7 @@ func TestUnmarshalRestfulBody(t *testing.T) {
 					100,
 					16,
 					8,
-					4194304,
+					16777216,
 					4095,
 				},
 				Precisions: []int64{
@@ -381,7 +403,7 @@ func TestUnmarshalRestfulBodyWithTimezone(t *testing.T) {
 		{
 			name: "all type",
 			args: args{
-				body:       strings.NewReader(`{"code":0,"column_meta":[["ts","TIMESTAMP",8],["c1","BOOL",1],["c2","TINYINT",1],["c3","SMALLINT",2],["c4","INT",4],["c5","BIGINT",8],["c6","TINYINT UNSIGNED",1],["c7","SMALLINT UNSIGNED",2],["c8","INT UNSIGNED",4],["c9","BIGINT UNSIGNED",8],["c10","FLOAT",4],["c11","DOUBLE",8],["c12","VARCHAR",20],["c13","NCHAR",20],["c14","VARBINARY",20],["c15","GEOMETRY",100],["c16","DECIMAL(20,4)",16],["c17","DECIMAL(10,4)",8],["c18","BLOB",4194304],["info","JSON",4095]],"data":[["2025-03-20T10:11:11.634+01:00",true,1,1,1,1,1,1,1,1,1,1,"test_binary","test_nchar","76617262696e617279","010100000000000000000059400000000000005940","-123.4000","1234.5600","626c6f62",{"a":1}],["2025-03-20T10:11:12.634+01:00",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,{"a":1}]],"rows":2}`),
+				body:       strings.NewReader(`{"code":0,"column_meta":[["ts","TIMESTAMP",8],["c1","BOOL",1],["c2","TINYINT",1],["c3","SMALLINT",2],["c4","INT",4],["c5","BIGINT",8],["c6","TINYINT UNSIGNED",1],["c7","SMALLINT UNSIGNED",2],["c8","INT UNSIGNED",4],["c9","BIGINT UNSIGNED",8],["c10","FLOAT",4],["c11","DOUBLE",8],["c12","VARCHAR",20],["c13","NCHAR",20],["c14","VARBINARY",20],["c15","GEOMETRY",100],["c16","DECIMAL(20,4)",16],["c17","DECIMAL(10,4)",8],["c18","BLOB",16777216],["info","JSON",4095]],"data":[["2025-03-20T10:11:11.634+01:00",true,1,1,1,1,1,1,1,1,1,1,"test_binary","test_nchar","76617262696e617279","010100000000000000000059400000000000005940","-123.4000","1234.5600","626c6f62",{"a":1}],["2025-03-20T10:11:12.634+01:00",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,{"a":1}]],"rows":2}`),
 				bufferSize: 1024,
 				loc:        parisTimezone,
 			},
@@ -452,7 +474,7 @@ func TestUnmarshalRestfulBodyWithTimezone(t *testing.T) {
 					100,
 					16,
 					8,
-					4194304,
+					16777216,
 					4095,
 				},
 				Precisions: []int64{

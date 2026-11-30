@@ -1,5 +1,27 @@
 #!/usr/bin/env bash
 
+# Copyright (c) 2026 TAOS Data, Inc.
+#
+# SPDX-License-Identifier: MIT
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -9,6 +31,7 @@ STMT_CORE_PATTERN='TestStmtDisconnectFixedBehavior|TestStmtResponseBeforeServerC
 STMT_RECONNECT_PATTERN='TestSTMTReconnect'
 SCHEMALESS_RECONNECT_PATTERN='TestSchemalessReconnect'
 TMQ_RECONNECT_PATTERN='TestReconnectStaleFailureDoesNotClearActiveClient|TestReconnectDeadReplacementDoesNotShortCircuit'
+TMQ_ADAPTER_CRASH_PATTERN='^TestConsumerFailoverAfterAdapterCrash$'
 
 # unified cross-failover suite
 CROSS_FAILOVER_TESTS=(
@@ -124,6 +147,7 @@ run_pkg_by_pkg() {
   go test -race ./ws/stmt -run "${STMT_CORE_PATTERN}" -count=1
   go test -race ./ws/schemaless -count=1
   go test -race ./ws/tmq -count=1
+  go test -race ./ws/unified -run "${TMQ_ADAPTER_CRASH_PATTERN}" -count=1
 }
 
 run_core_reconnect_regressions() {
@@ -158,6 +182,7 @@ run_full_integration() {
 
 run_loop_full() {
   go test -race ./ws/tmq ./ws/schemaless ./ws/stmt -count="${LOOP_COUNT}"
+  go test -race ./ws/unified -run "${TMQ_ADAPTER_CRASH_PATTERN}" -count="${LOOP_COUNT}"
   run_unified_cross_failover_loop
 }
 

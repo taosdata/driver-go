@@ -1,7 +1,30 @@
+// Copyright (c) 2026 TAOS Data, Inc.
+//
+// SPDX-License-Identifier: MIT
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
 package unified
 
 import (
 	"fmt"
+	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +37,75 @@ import (
 )
 
 var tmqCrossValueSeq int64
+
+func TestConsumerFailoverAfterAdapterCrash(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skip integration test in short mode")
+	}
+	ensureTaosadapterBinary(t)
+	ports := make([]string, 0, 2)
+	adapters := make(map[string]*exec.Cmd, 2)
+	for len(ports) < 2 {
+		port := getFreePort(t)
+		cmd, err := startAdapterProcessOnPort(t, port)
+		require.NoError(t, err)
+		ports = append(ports, port)
+		adapters[port] = cmd
+		t.Cleanup(func() {
+			_ = stopCmdWithTimeout(adapters[port])
+		})
+	}
+
+	db := fmt.Sprintf("tmq_crash_%d", time.Now().UnixNano())
+	topic := db + "_topic"
+	sqlPort := ports[1]
+	require.NoError(t, execSQLOnPort(sqlPort, "create database "+db+" vgroups 1 WAL_RETENTION_PERIOD 86400"))
+	t.Cleanup(func() {
+		require.NoError(t, execSQLOnPort(sqlPort, "drop database if exists "+db))
+	})
+	require.NoError(t, execSQLOnPort(sqlPort, "create table "+db+".t(ts timestamp, v int)"))
+	require.NoError(t, execSQLOnPort(sqlPort, "create topic "+topic+" as select * from "+db+".t"))
+	t.Cleanup(func() {
+		require.NoError(t, execSQLOnPort(sqlPort, "drop topic if exists "+topic))
+	})
+
+	config := integrationTMQConsumerConfig(ports)
+	config["ws.message.timeout"] = 3 * time.Second
+	config["session.timeout.ms"] = "45000"
+	delete(config, "max.poll.interval.ms")
+	consumer, err := NewTMQConsumer(&config)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, consumer.Close())
+	})
+	require.NoError(t, consumer.Subscribe(topic, nil))
+	t.Cleanup(func() {
+		require.NoError(t, consumer.Unsubscribe())
+	})
+	require.NoError(t, execSQLOnPort(sqlPort, "insert into "+db+".t values(now, 1)"))
+	_, err = waitForTMQDataValue(consumer, 1, 10*time.Second)
+	require.NoError(t, err)
+	_, err = consumer.Commit()
+	require.NoError(t, err)
+
+	active := activeAdapterPort(t, consumer.client)
+	cmd, ok := adapters[active]
+	require.Truef(t, ok, "consumer connected to unexpected adapter port %s", active)
+	sqlPort = otherAdapterPort(active, ports)
+	t.Logf("crashing active adapter on port %s, expecting failover to port %s", active, sqlPort)
+	require.NoError(t, cmd.Process.Kill())
+	err = cmd.Wait()
+	delete(adapters, active)
+	_, exited := err.(*exec.ExitError)
+	require.Truef(t, exited, "expected adapter process to exit after kill: %v", err)
+
+	require.NoError(t, execSQLOnPort(sqlPort, "insert into "+db+".t values(now, 2)"))
+	msg, err := waitForTMQDataValue(consumer, 2, 60*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, db, msg.DBName())
+	require.Equal(t, topic, msg.Topic())
+	require.Equal(t, sqlPort, activeAdapterPort(t, consumer.client))
+}
 
 // TestUnifiedTMQCrossFailoverDisconnectDetectionAndImmediateReconnect verifies the expected behavior for this scenario.
 func TestUnifiedTMQCrossFailoverDisconnectDetectionAndImmediateReconnect(t *testing.T) {
@@ -282,11 +374,18 @@ func runDualNodeTMQJitterScenario(t *testing.T, workers, perWorker int, firstFau
 
 func newIntegrationTMQConsumer(t *testing.T, ports []string, db string) *TMQConsumer {
 	t.Helper()
+	cfg := integrationTMQConsumerConfig(ports)
+	consumer, err := NewTMQConsumer(&cfg)
+	require.NoError(t, err)
+	return consumer
+}
+
+func integrationTMQConsumerConfig(ports []string) commontmq.ConfigMap {
 	endpoints := make([]string, 0, len(ports))
 	for i := 0; i < len(ports); i++ {
 		endpoints = append(endpoints, fmt.Sprintf("ws://127.0.0.1:%s", ports[i]))
 	}
-	cfg := commontmq.ConfigMap{
+	return commontmq.ConfigMap{
 		"ws.url":               strings.Join(endpoints, ","),
 		"td.connect.user":      "root",
 		"td.connect.pass":      "taosdata",
@@ -310,9 +409,6 @@ func newIntegrationTMQConsumer(t *testing.T, ports []string, db string) *TMQCons
 		"ws.reconnectIntervalMs": 50,
 		"ws.reconnectRetryCount": 60,
 	}
-	consumer, err := NewTMQConsumer(&cfg)
-	require.NoError(t, err)
-	return consumer
 }
 
 func setupTMQCrossEnv(t *testing.T, ports []string) (string, string, string) {

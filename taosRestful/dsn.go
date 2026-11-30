@@ -1,3 +1,25 @@
+// Copyright (c) 2022 TAOS Data, Inc.
+//
+// SPDX-License-Identifier: MIT
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
 package taosRestful
 
 import (
@@ -36,6 +58,7 @@ type Config struct {
 	SkipVerify         bool
 	Timezone           *time.Location // Timezone for connection, e.g., "Asia%2FShanghai" or "UTC"
 	BearerToken        string         // BearerToken for TSDB auth
+	IdleConnTimeout    time.Duration
 }
 
 // NewConfig creates a new Config and sets default values.
@@ -158,6 +181,11 @@ func parseDSNParams(cfg *Config, params string) (err error) {
 			cfg.ReadBufferSize, err = strconv.Atoi(value)
 			if err != nil {
 				return &errors.TaosError{Code: 0xffff, ErrStr: "invalid int value: " + value}
+			}
+		case "idleConnTimeout":
+			cfg.IdleConnTimeout, err = time.ParseDuration(tryUnescape(value))
+			if err != nil || cfg.IdleConnTimeout <= 0 {
+				return &errors.TaosError{Code: 0xffff, ErrStr: "idleConnTimeout must be a positive duration: " + value}
 			}
 		case "token":
 			cfg.Token = value

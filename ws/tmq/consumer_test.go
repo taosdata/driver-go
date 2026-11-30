@@ -1,3 +1,25 @@
+// Copyright (c) 2022 TAOS Data, Inc.
+//
+// SPDX-License-Identifier: MIT
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
 package tmq
 
 import (
@@ -1019,11 +1041,7 @@ func startTaosadapter(cmd *exec.Cmd, port string) error {
 		time.Sleep(time.Second)
 		return nil
 	}
-	if cmd.Process != nil {
-		_ = cmd.Process.Signal(syscall.SIGINT)
-		_, _ = cmd.Process.Wait()
-		cmd.Process = nil
-	}
+	stopTaosadapter(cmd)
 	return errors.New("taosadapter start failed")
 }
 
@@ -1038,11 +1056,27 @@ func isProcessAlive(cmd *exec.Cmd) bool {
 }
 
 func stopTaosadapter(cmd *exec.Cmd) {
-	if cmd.Process == nil {
+	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	_ = cmd.Process.Signal(syscall.SIGINT)
-	_, _ = cmd.Process.Wait()
+	process := cmd.Process
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	if runtime.GOOS == "windows" || process.Signal(os.Interrupt) != nil {
+		_ = process.Kill()
+	} else {
+		select {
+		case <-done:
+			cmd.Process = nil
+			return
+		case <-time.After(5 * time.Second):
+			_ = process.Kill()
+		}
+	}
+	<-done
 	cmd.Process = nil
 }
 
@@ -1067,11 +1101,7 @@ func startTaosadapterOnFreePort(t *testing.T) (string, *exec.Cmd) {
 			return port, cmd
 		}
 		lastErr = err
-		if cmd.Process != nil {
-			_ = cmd.Process.Signal(syscall.SIGINT)
-			_, _ = cmd.Process.Wait()
-			cmd.Process = nil
-		}
+		stopTaosadapter(cmd)
 		time.Sleep(100 * time.Millisecond)
 	}
 	require.NoError(t, lastErr)
@@ -1151,6 +1181,7 @@ func TestSubscribeReconnect(t *testing.T) {
 		"ws.autoReconnect":        true,
 		"ws.reconnectIntervalMs":  500,
 		"ws.reconnectRetryCount":  1,
+		"session.timeout.ms":      tmqFailoverSessionTimeoutMS,
 	})
 	assert.NoError(t, err)
 	stopTaosadapter(cmd)
@@ -1183,8 +1214,8 @@ func TestSubscribeReconnect(t *testing.T) {
 	assert.NoError(t, err)
 	err = doRequest("insert into test_ws_tmq_sub_reconnect.t1 values (now,2)")
 	assert.NoError(t, err)
-	haveMessage := false
-	for i := 0; i < 30; i++ {
+	deadline := time.Now().Add(tmqFailoverWait)
+	for time.Now().Before(deadline) {
 		event := consumer.Poll(500)
 		if event == nil {
 			continue
@@ -1193,12 +1224,12 @@ func TestSubscribeReconnect(t *testing.T) {
 		case *tmq.DataMessage:
 			t.Log(e)
 			assert.Equal(t, "test_ws_tmq_sub_reconnect", e.DBName())
-			haveMessage = true
+			return
 		default:
 			t.Log(e)
 		}
 	}
-	assert.True(t, haveMessage)
+	t.Fatal("no TMQ data received after restarting taosAdapter")
 }
 
 func TestWSError_Error(t *testing.T) {
