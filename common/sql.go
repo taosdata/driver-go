@@ -26,6 +26,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -73,9 +74,9 @@ func InterpolateParams(query string, args []driver.NamedValue) (string, error) {
 		case uint64:
 			buf.WriteString(strconv.FormatUint(v, 10))
 		case float32:
-			fmt.Fprintf(buf, "%f", v)
+			writeFloatParam(buf, float64(v), 32)
 		case float64:
-			fmt.Fprintf(buf, "%f", v)
+			writeFloatParam(buf, v, 64)
 		case int:
 			buf.WriteString(strconv.Itoa(v))
 		case uint:
@@ -106,6 +107,20 @@ func InterpolateParams(query string, args []driver.NamedValue) (string, error) {
 		return "", driver.ErrSkip
 	}
 	return buf.String(), nil
+}
+
+// writeFloatParam writes v with 6 decimals like %f when that reads back as v, and otherwise
+// with as many decimals as v needs, so that 1e-7 is not sent as 0.000000.
+func writeFloatParam(buf *strings.Builder, v float64, bitSize int) {
+	if math.IsInf(v, 0) || math.IsNaN(v) {
+		fmt.Fprintf(buf, "%f", v)
+		return
+	}
+	s := strconv.FormatFloat(v, 'f', 6, bitSize)
+	if back, err := strconv.ParseFloat(s, bitSize); err != nil || back != v {
+		s = strconv.FormatFloat(v, 'f', -1, bitSize)
+	}
+	buf.WriteString(s)
 }
 
 func ValueArgsToNamedValueArgs(args []driver.Value) (values []driver.NamedValue) {

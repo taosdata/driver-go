@@ -24,7 +24,12 @@ package common
 
 import (
 	"database/sql/driver"
+	"fmt"
+	"math"
+	"math/rand"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -152,6 +157,94 @@ func TestValueArgsToNamedValueArgs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := ValueArgsToNamedValueArgs(tt.args); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("ValueArgsToNamedValueArgs() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestInterpolateParamsFloat(t *testing.T) {
+	tests := []struct {
+		name string
+		arg  interface{}
+		want string
+	}{
+		{name: "float64 7 decimals", arg: 37.7749295, want: "37.7749295"},
+		{name: "float64 negative 7 decimals", arg: -122.4194155, want: "-122.4194155"},
+		{name: "float64 small", arg: 1.5e-7, want: "0.00000015"},
+		{name: "float64 tiny", arg: 1e-20, want: "0.00000000000000000001"},
+		{name: "float64 full precision", arg: 0.7920639524693511, want: "0.7920639524693511"},
+		{name: "float64 exact with 6 decimals", arg: 5.2, want: "5.200000"},
+		{name: "float64 zero", arg: 0.0, want: "0.000000"},
+		{name: "float64 negative zero", arg: math.Copysign(0, -1), want: "-0.000000"},
+		{name: "float64 large", arg: 1e15 + 0.25, want: "1000000000000000.250000"},
+		{name: "float32 exact with 6 decimals", arg: float32(5.2), want: "5.200000"},
+		{name: "float32 8 decimals", arg: float32(0.12345678), want: "0.12345678"},
+		{name: "float32 small", arg: float32(1.5e-7), want: "0.00000015"},
+		{name: "float32 7 decimals", arg: float32(37.7749295), want: "37.774929"},
+		{name: "float64 NaN", arg: math.NaN(), want: "NaN"},
+		{name: "float64 +Inf", arg: math.Inf(1), want: "+Inf"},
+		{name: "float64 -Inf", arg: math.Inf(-1), want: "-Inf"},
+		{name: "float32 NaN", arg: float32(math.NaN()), want: "NaN"},
+		{name: "float32 +Inf", arg: float32(math.Inf(1)), want: "+Inf"},
+		{name: "float32 -Inf", arg: float32(math.Inf(-1)), want: "-Inf"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := InterpolateParams("select ?", []driver.NamedValue{{Ordinal: 1, Value: tt.arg}})
+			if err != nil {
+				t.Fatalf("InterpolateParams() error = %v", err)
+			}
+			if want := "select " + tt.want; got != want {
+				t.Errorf("InterpolateParams() got = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestInterpolateParamsFloatRoundTrip checks that the literal written for a float parameter
+// parses back to the same value (with the bit size of the argument) and is a plain decimal.
+func TestInterpolateParamsFloatRoundTrip(t *testing.T) {
+	r := rand.New(rand.NewSource(66))
+	kinds := []struct {
+		name    string
+		bitSize int
+		gen     func() float64
+	}{
+		{name: "7 decimal coordinates", bitSize: 64, gen: func() float64 {
+			v, _ := strconv.ParseFloat(fmt.Sprintf("%.7f", -180+360*r.Float64()), 64)
+			return v
+		}},
+		{name: "doubles in [0,1)", bitSize: 64, gen: r.Float64},
+		{name: "1e-9 to 1e-5", bitSize: 64, gen: func() float64 { return math.Pow(10, -9+4*r.Float64()) }},
+		{name: "2 decimal readings", bitSize: 64, gen: func() float64 {
+			v, _ := strconv.ParseFloat(fmt.Sprintf("%.2f", -50+200*r.Float64()), 64)
+			return v
+		}},
+		{name: "float32 in [0,1)", bitSize: 32, gen: func() float64 { return float64(r.Float32()) }},
+	}
+	for _, kind := range kinds {
+		t.Run(kind.name, func(t *testing.T) {
+			wrong := 0
+			for i := 0; i < 2000; i++ {
+				v := kind.gen()
+				var arg interface{} = v
+				if kind.bitSize == 32 {
+					arg = float32(v)
+				}
+				got, err := InterpolateParams("?", []driver.NamedValue{{Ordinal: 1, Value: arg}})
+				if err != nil {
+					t.Fatalf("InterpolateParams() error = %v", err)
+				}
+				back, err := strconv.ParseFloat(got, kind.bitSize)
+				if err != nil || back != v || strings.ContainsAny(got, "eE") {
+					if wrong < 3 {
+						t.Errorf("InterpolateParams(%v) got = %v, which does not read back as the same value", arg, got)
+					}
+					wrong++
+				}
+			}
+			if wrong > 0 {
+				t.Errorf("%d of 2000 values were written as a different number", wrong)
 			}
 		})
 	}
