@@ -111,8 +111,12 @@ func InterpolateParams(query string, args []driver.NamedValue) (string, error) {
 
 // writeFloatParam writes v with 6 decimals like %f when that reads back as v, and otherwise
 // with as many decimals as v needs, so that 1e-7 is not sent as 0.000000.
+//
+// Nonzero values below the smallest normal float64 keep the old %f output (0.000000 or
+// -0.000000): the INSERT parser rejects their exact decimal literal because strtod reports
+// ERANGE for subnormal results.
 func writeFloatParam(buf *strings.Builder, v float64, bitSize int) {
-	if math.IsInf(v, 0) || math.IsNaN(v) {
+	if math.IsInf(v, 0) || math.IsNaN(v) || (v != 0 && math.Abs(v) < 0x1p-1022) {
 		fmt.Fprintf(buf, "%f", v)
 		return
 	}
