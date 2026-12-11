@@ -104,7 +104,7 @@ runs:
       run: |
         echo "Downloading TDengine nightly for branch: ${{ inputs.branch }}"
         set -o pipefail
-        if ! wget "${{ inputs.nightly-url }}/tsdb-nightly-${{ inputs.branch }}.tar.gz?v=$(date +%s)" \
+        if ! wget "${{ inputs.nightly-url }}/tsdb-nightly-${{ inputs.branch }}${{ inputs.branch == 'main' && '-linux-x64' || '' }}.tar.gz?v=$(date +%s)" \
           -O "tdengine-nightly.tar.gz" 2>&1 | tail -n5; then
           echo "Error: failed to download nightly package"
           exit 1
