@@ -150,7 +150,7 @@ func (tc *taosConn) execCtx(ctx context.Context, query string, args []driver.Nam
 		}
 		query = prepared
 	}
-	affected, err := tc.unifiedClient.Exec(reqID, query)
+	affected, err := tc.unifiedClient.ExecContext(ctx, reqID, query)
 	if err != nil {
 		return nil, mapUnifiedConnError(err)
 	}
@@ -179,7 +179,7 @@ func (tc *taosConn) queryCtx(ctx context.Context, query string, args []driver.Na
 		}
 		query = prepared
 	}
-	rs, err := tc.unifiedClient.Query(reqID, query)
+	rs, err := tc.unifiedClient.QueryContext(ctx, reqID, query)
 	if err != nil {
 		return nil, mapUnifiedConnError(err)
 	}

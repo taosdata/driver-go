@@ -24,6 +24,7 @@ package unified
 
 import (
 	"bytes"
+	"context"
 	"errors"
 
 	"github.com/gorilla/websocket"
@@ -56,11 +57,17 @@ func (r *execQueryResponse) GetMessage() string {
 
 // Exec executes one SQL query and returns affected rows.
 func (c *Client) Exec(reqID int64, sql string) (int, error) {
+	return c.ExecContext(context.Background(), reqID, sql)
+}
+
+// ExecContext executes SQL and returns affected rows. Cancellation stops
+// waiting for the response. A write already queued may still take effect.
+func (c *Client) ExecContext(ctx context.Context, reqID int64, sql string) (int, error) {
 	if reqID == 0 {
 		reqID = common.GetReqID()
 	}
 
-	respBytes, runtime, runtimeGen, err := c.sendQueryWithReconnect(uint64(reqID), sql)
+	respBytes, runtime, runtimeGen, err := c.sendQueryWithReconnect(ctx, uint64(reqID), sql)
 	if err != nil {
 		return 0, normalizeDisconnectedError(err, "query connection lost")
 	}
@@ -70,8 +77,12 @@ func (c *Client) Exec(reqID int64, sql string) (int, error) {
 		return 0, err
 	}
 
+	c.closeUnusedResult(runtime, runtimeGen, resp)
+	return resp.AffectedRows, nil
+}
+
+func (c *Client) closeUnusedResult(runtime *client.Client, runtimeGen uint64, resp *execQueryResponse) {
 	if !resp.IsUpdate && resp.ID != 0 {
-		// Exec-style calls must not leak server-side result handles.
 		rs := &ResultSet{
 			client:     c,
 			runtime:    runtime,
@@ -81,25 +92,30 @@ func (c *Client) Exec(reqID int64, sql string) (int, error) {
 		}
 		_ = rs.Close()
 	}
-	return resp.AffectedRows, nil
 }
 
 // Query sends one binary query message with reconnect/failover support.
 // It returns nil result for update statements.
 func (c *Client) Query(reqID int64, sql string) (*ResultSet, error) {
-	queryResp, runtime, runtimeGen, err := c.queryRaw(reqID, sql)
+	return c.QueryContext(context.Background(), reqID, sql)
+}
+
+// QueryContext sends a query and waits for its initial response. Cancellation
+// does not interrupt server execution or fetching from a returned ResultSet.
+func (c *Client) QueryContext(ctx context.Context, reqID int64, sql string) (*ResultSet, error) {
+	queryResp, runtime, runtimeGen, err := c.queryRaw(ctx, reqID, sql)
 	if err != nil {
 		return nil, err
 	}
 	return buildResultSetFromQueryResp(c, runtime, runtimeGen, queryResp), nil
 }
 
-func (c *Client) queryRaw(reqID int64, sql string) (*proto.WSQueryResp, *client.Client, uint64, error) {
+func (c *Client) queryRaw(ctx context.Context, reqID int64, sql string) (*proto.WSQueryResp, *client.Client, uint64, error) {
 	if reqID == 0 {
 		reqID = common.GetReqID()
 	}
 
-	respBytes, runtime, runtimeGen, err := c.sendQueryWithReconnect(uint64(reqID), sql)
+	respBytes, runtime, runtimeGen, err := c.sendQueryWithReconnect(ctx, uint64(reqID), sql)
 	if err != nil {
 		return nil, nil, 0, normalizeDisconnectedError(err, "query connection lost")
 	}
@@ -140,23 +156,32 @@ func parseExecQueryResponse(respBytes []byte) (*execQueryResponse, error) {
 	return &resp, nil
 }
 
-func (c *Client) sendQueryWithReconnect(reqID uint64, sql string) ([]byte, *client.Client, uint64, error) {
+func (c *Client) sendQueryWithReconnect(ctx context.Context, reqID uint64, sql string) ([]byte, *client.Client, uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, 0, err
+	}
 	runtime, err := c.runtimeOrError()
 	if err != nil {
 		return nil, nil, 0, err
 	}
 
 	envelope := client.GlobalEnvelopePool.Get()
-	defer client.GlobalEnvelopePool.Put(envelope)
+	defer func() {
+		// A canceled caller can return while the write pump still owns the
+		// envelope. Let it be collected instead of recycling it too early.
+		if ctx.Err() == nil {
+			client.GlobalEnvelopePool.Put(envelope)
+		}
+	}()
 	envelope.Type = websocket.BinaryMessage
 
 	send := func(rt *client.Client) ([]byte, bool, uint64, error) {
 		buildBinaryQueryRequestToBuffer(envelope.Msg, reqID, sql)
-		return c.sendEnvelopeWithRuntimeWithSummaryFunc(rt, reqID, envelope, c.config.ReadTimeout, ErrQueryMessageTimeout, func() string {
+		return c.sendEnvelopeWithContext(ctx, rt, reqID, envelope, c.config.ReadTimeout, ErrQueryMessageTimeout, func() string {
 			return buildBinaryQueryRequestSummary(reqID, sql)
 		})
 	}
-	return c.sendWithReconnect(runtime, send)
+	return c.sendWithReconnect(ctx, runtime, send)
 }
 
 func buildBinaryQueryRequestToBuffer(buf *bytes.Buffer, reqID uint64, sql string) {

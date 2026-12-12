@@ -47,6 +47,12 @@ func (c *Client) sendEnvelopeWithRuntime(runtime *client.Client, reqID uint64, e
 }
 
 func (c *Client) sendEnvelopeWithRuntimeWithSummaryFunc(runtime *client.Client, reqID uint64, envelope *client.Envelope, timeout time.Duration, timeoutErr error, requestSummaryFunc func() string) ([]byte, bool, uint64, error) {
+	return c.sendEnvelopeWithContext(context.Background(), runtime, reqID, envelope, timeout, timeoutErr, requestSummaryFunc)
+}
+
+// Only SQL requests use a cancelable context. Cancellation can return before
+// the write acknowledgment, so the caller must not recycle the envelope then.
+func (c *Client) sendEnvelopeWithContext(ctx context.Context, runtime *client.Client, reqID uint64, envelope *client.Envelope, timeout time.Duration, timeoutErr error, requestSummaryFunc func() string) ([]byte, bool, uint64, error) {
 	if runtime == nil {
 		return nil, false, 0, wrapRequestErrorWithSummaryFunc(client.ClosedError, requestSummaryFunc)
 	}
@@ -83,11 +89,11 @@ func (c *Client) sendEnvelopeWithRuntimeWithSummaryFunc(runtime *client.Client, 
 			c.pendingLock.Unlock()
 			return nil, false, 0, wrapRequestErrorWithSummaryFunc(client.ClosedError, requestSummaryFunc)
 		}
-		if c.pendingRequests == nil {
-			c.pendingRequests = make(map[uint64]*pendingRequest)
-		}
-		c.pendingRequests[reqID] = pendingReq
+		err := c.registerPendingLocked(pendingReq)
 		c.pendingLock.Unlock()
+		if err != nil {
+			return nil, false, runtimeGen, err
+		}
 	} else {
 		// Compatibility fallback for tests that create zero-value Client literals.
 		// Keep c.lock -> pendingLock order with swapRuntime.
@@ -99,15 +105,22 @@ func (c *Client) sendEnvelopeWithRuntimeWithSummaryFunc(runtime *client.Client, 
 			return nil, false, 0, wrapRequestErrorWithSummaryFunc(client.ClosedError, requestSummaryFunc)
 		}
 		runtimeGen = c.runtimeGen
-		if c.pendingRequests == nil {
-			c.pendingRequests = make(map[uint64]*pendingRequest)
-		}
-		c.pendingRequests[reqID] = pendingReq
+		err := c.registerPendingLocked(pendingReq)
 		c.pendingLock.Unlock()
 		c.lock.RUnlock()
+		if err != nil {
+			return nil, false, runtimeGen, err
+		}
 	}
 
+	discardReply := false
 	defer func() {
+		if discardReply {
+			// Keep routing a canceled query's reply so we can release a late
+			// result handle without closing a shared connection.
+			go c.discardQueryResponse(runtime, runtimeGen, pendingReq, timeout)
+			return
+		}
 		_ = c.removePendingRequest(reqID, pendingReq)
 	}()
 
@@ -116,20 +129,31 @@ func (c *Client) sendEnvelopeWithRuntimeWithSummaryFunc(runtime *client.Client, 
 		tLog.Infof(reqID, "sending %s packet, size: %d bytes, content: %s", packetTypeName(envelope.Type), len(payload), packetContentForLog(envelope.Type, payload))
 	}
 
-	err := runtime.Send(envelope)
+	err := runtime.SendContext(ctx, envelope)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, false, runtimeGen, ctx.Err()
+		}
 		return nil, false, runtimeGen, wrapRequestErrorWithSummaryFunc(err, requestSummaryFunc)
 	}
 
-	err = <-envelope.ErrorChan
-	if err != nil {
-		return nil, false, runtimeGen, wrapRequestErrorWithSummaryFunc(err, requestSummaryFunc)
+	select {
+	case err = <-envelope.ErrorChan:
+		if err != nil {
+			return nil, false, runtimeGen, wrapRequestErrorWithSummaryFunc(err, requestSummaryFunc)
+		}
+	case <-ctx.Done():
+		discardReply = true
+		return nil, false, runtimeGen, ctx.Err()
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	readCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	select {
+	case <-ctx.Done():
+		discardReply = true
+		return nil, true, runtimeGen, ctx.Err()
 	case resp := <-respChan:
 		if resp == nil {
 			// nil means connection was lost during runtime swap
@@ -147,7 +171,7 @@ func (c *Client) sendEnvelopeWithRuntimeWithSummaryFunc(runtime *client.Client, 
 		default:
 		}
 		return nil, true, runtimeGen, wrapRequestErrorWithSummaryFunc(client.ClosedError, requestSummaryFunc)
-	case <-ctx.Done():
+	case <-readCtx.Done():
 		// Prefer an already-routed response over timeout if both race.
 		// A timeout here means caller stop-waiting, not guaranteed server-side cancellation.
 		select {
@@ -159,6 +183,36 @@ func (c *Client) sendEnvelopeWithRuntimeWithSummaryFunc(runtime *client.Client, 
 		default:
 		}
 		return nil, true, runtimeGen, wrapRequestErrorWithSummaryFunc(timeoutErr, requestSummaryFunc)
+	}
+}
+
+func (c *Client) registerPendingLocked(req *pendingRequest) error {
+	if c.pendingRequests == nil {
+		c.pendingRequests = make(map[uint64]*pendingRequest)
+	}
+	// A canceled query can still have a response in flight. Reusing its
+	// request ID would route that response to the wrong caller.
+	if c.pendingRequests[req.reqID] != nil {
+		return &Error{Type: ErrorTypeInvalidState, Message: "request ID already in use"}
+	}
+	c.pendingRequests[req.reqID] = req
+	return nil
+}
+
+func (c *Client) discardQueryResponse(runtime *client.Client, runtimeGen uint64, req *pendingRequest, timeout time.Duration) {
+	defer c.removePendingRequest(req.reqID, req)
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case data := <-req.channel:
+		if data == nil {
+			return
+		}
+		if resp, err := parseExecQueryResponse(data); err == nil {
+			c.closeUnusedResult(runtime, runtimeGen, resp)
+		}
+	case <-runtime.Done():
+	case <-timer.C:
 	}
 }
 
