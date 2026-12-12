@@ -23,6 +23,7 @@
 package unified
 
 import (
+	"context"
 	"errors"
 	"sync"
 
@@ -683,7 +684,7 @@ func (c *Client) stmt2InitWithReconnect(reqID uint64) (uint64, *client.Client, e
 		return stmtID, runtime, nil
 	}
 
-	runtime, err = c.reconnectRuntimeForRetry(err, false, runtime)
+	runtime, err = c.reconnectRuntimeForRetry(context.Background(), err, runtime)
 	if err != nil {
 		return 0, nil, err
 	}

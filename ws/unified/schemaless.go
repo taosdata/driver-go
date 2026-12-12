@@ -23,6 +23,8 @@
 package unified
 
 import (
+	"context"
+
 	"github.com/gorilla/websocket"
 	"github.com/taosdata/driver-go/v3/common"
 	"github.com/taosdata/driver-go/v3/ws/client"
@@ -83,7 +85,7 @@ func (c *Client) sendSchemalessWithReconnect(reqID uint64, envelope *client.Enve
 	send := func(rt *client.Client) ([]byte, bool, uint64, error) {
 		return c.sendSchemalessWithRuntime(rt, reqID, envelope, action, args)
 	}
-	respBytes, _, _, err := c.sendWithReconnect(runtime, send)
+	respBytes, _, _, err := c.sendWithReconnect(context.Background(), runtime, send)
 	if err != nil {
 		return nil, err
 	}
