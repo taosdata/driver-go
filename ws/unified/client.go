@@ -23,6 +23,7 @@
 package unified
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"net"
@@ -537,7 +538,7 @@ func (c *Client) runtimeOrError() (*client.Client, error) {
 	return nil, client.ClosedError
 }
 
-func (c *Client) reconnectRuntimeForRetry(sendErr error, _ bool, failedRuntime *client.Client) (*client.Client, error) {
+func (c *Client) reconnectRuntimeForRetry(ctx context.Context, sendErr error, failedRuntime *client.Client) (*client.Client, error) {
 	if c.IsClosed() {
 		return nil, ErrUnifiedClosed
 	}
@@ -547,7 +548,21 @@ func (c *Client) reconnectRuntimeForRetry(sendErr error, _ bool, failedRuntime *
 	if !isReconnectableError(sendErr) {
 		return nil, sendErr
 	}
-	if err := c.reconnectWithBootstrap(c.defaultBootstrap, failedRuntime); err != nil {
+	var err error
+	if ctx.Done() == nil {
+		err = c.reconnectWithBootstrap(c.defaultBootstrap, failedRuntime)
+	} else {
+		// Reconnection is shared. A canceled caller can stop waiting without
+		// interrupting other requests or replaying its SQL.
+		done := make(chan error, 1)
+		go func() { done <- c.reconnectWithBootstrap(c.defaultBootstrap, failedRuntime) }()
+		select {
+		case err = <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	runtime := c.runtimeClient()
@@ -559,14 +574,20 @@ func (c *Client) reconnectRuntimeForRetry(sendErr error, _ bool, failedRuntime *
 
 type sendWithRuntimeFunc func(runtime *client.Client) ([]byte, bool, uint64, error)
 
-func (c *Client) sendWithReconnect(runtime *client.Client, send sendWithRuntimeFunc) ([]byte, *client.Client, uint64, error) {
+func (c *Client) sendWithReconnect(ctx context.Context, runtime *client.Client, send sendWithRuntimeFunc) ([]byte, *client.Client, uint64, error) {
 	respBytes, writeAckedToSocket, runtimeGen, err := send(runtime)
 	if err == nil {
 		return respBytes, runtime, runtimeGen, nil
 	}
+	if ctx.Err() != nil {
+		return nil, nil, 0, ctx.Err()
+	}
 	tLog.Warnf(0, "request failed, attempting reconnect, write_acked: %t, err: %v", writeAckedToSocket, err)
 
-	runtime, err = c.reconnectRuntimeForRetry(err, writeAckedToSocket, runtime)
+	runtime, err = c.reconnectRuntimeForRetry(ctx, err, runtime)
+	if ctx.Err() != nil {
+		return nil, nil, 0, ctx.Err()
+	}
 	if err != nil {
 		tLog.Errorf(0, "reconnect for request retry failed, err: %v", err)
 		return nil, nil, 0, err
@@ -575,6 +596,9 @@ func (c *Client) sendWithReconnect(runtime *client.Client, send sendWithRuntimeF
 
 	respBytes, _, runtimeGen, err = send(runtime)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, 0, ctx.Err()
+		}
 		tLog.Errorf(0, "request retry after reconnect failed, err: %v", err)
 		return nil, nil, 0, err
 	}

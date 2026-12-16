@@ -24,6 +24,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -221,13 +222,24 @@ func (c *Client) WritePump() {
 	}
 }
 
-func (c *Client) Send(envelope *Envelope) (err error) {
+func (c *Client) Send(envelope *Envelope) error {
+	return c.SendContext(context.Background(), envelope)
+}
+
+// SendContext waits for a slot in the write queue. Once enqueued, the write
+// pump owns the envelope until it acknowledges the write on ErrorChan.
+func (c *Client) SendContext(ctx context.Context, envelope *Envelope) error {
 	c.sendLock.RLock()
 	defer c.sendLock.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !c.IsRunning() {
 		return ClosedError
 	}
 	select {
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-c.done:
 		return ClosedError
 	case c.sendChan <- envelope:
