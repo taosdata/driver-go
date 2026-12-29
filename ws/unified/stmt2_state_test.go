@@ -24,6 +24,7 @@ package unified
 
 import (
 	"database/sql/driver"
+	"fmt"
 	"testing"
 
 	"github.com/taosdata/driver-go/v3/common/param"
@@ -186,6 +187,7 @@ func TestStmtCompatStateSetRawBindDataInsertErrorDoesNotMutateExistingState(t *t
 	err = state.setRawBindData([]*commonstmt.TaosStmt2BindData{
 		{
 			TableName: "tb",
+			Tags:      []driver.Value{"new tag"},
 			Cols:      [][]driver.Value{{int32(2)}},
 		},
 	}, true)
@@ -193,9 +195,20 @@ func TestStmtCompatStateSetRawBindDataInsertErrorDoesNotMutateExistingState(t *t
 		t.Fatal("expect col count mismatch error")
 	}
 
+	err = state.setRawBindData([]*commonstmt.TaosStmt2BindData{
+		{TableName: "other", Cols: [][]driver.Value{{int32(3)}, {int32(30)}}},
+		{TableName: "tb", Cols: [][]driver.Value{{int32(4)}}},
+	}, true)
+	if err == nil {
+		t.Fatal("expect col count mismatch error in multi-table bind")
+	}
+
 	data := state.bindData(true)
 	if len(data) != 1 {
 		t.Fatalf("expect existing single table batch preserved, got %d", len(data))
+	}
+	if data[0].Tags != nil {
+		t.Fatalf("failed bind changed tags: %v", data[0].Tags)
 	}
 	if len(data[0].Cols) != 2 {
 		t.Fatalf("expect 2 columns preserved, got %d", len(data[0].Cols))
@@ -249,5 +262,45 @@ func TestStmtCompatStateSetRawBindDataQueryRejectsRebindBeforeExec(t *testing.T)
 	}, false)
 	if err != nil {
 		t.Fatalf("unexpected set raw bind data after reset error: %v", err)
+	}
+}
+
+func BenchmarkStmt2BindTables(b *testing.B) {
+	for _, n := range []int{1, 16, 128, 512} {
+		data := make([]*commonstmt.TaosStmt2BindData, n)
+		for i := range data {
+			data[i] = &commonstmt.TaosStmt2BindData{
+				TableName: fmt.Sprintf("t%d", i),
+				Cols:      [][]driver.Value{{int64(1700000000000)}, {int32(i)}},
+			}
+		}
+		b.Run(fmt.Sprintf("one_at_a_time/%d", n), func(b *testing.B) {
+			benchmarkStmt2BindTables(b, data, 1)
+		})
+		if n > 1 {
+			b.Run(fmt.Sprintf("all_at_once/%d", n), func(b *testing.B) {
+				benchmarkStmt2BindTables(b, data, n)
+			})
+		}
+	}
+}
+
+func benchmarkStmt2BindTables(b *testing.B, data []*commonstmt.TaosStmt2BindData, batchSize int) {
+	s := &Stmt{
+		sql:       "insert into ? values(?,?)",
+		isInsert:  true,
+		needTable: true,
+		colCount:  2,
+		state:     newStmtCompatState(),
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for j := 0; j < len(data); j += batchSize {
+			if err := s.Bind(data[j : j+batchSize]); err != nil {
+				b.Fatal(err)
+			}
+		}
+		s.cleanExecLocked()
 	}
 }
