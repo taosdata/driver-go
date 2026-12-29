@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/taosdata/driver-go/v3/common"
+	"github.com/taosdata/driver-go/v3/ws/client"
 	"github.com/taosdata/driver-go/v3/ws/unified/proto"
 )
 
@@ -120,6 +121,37 @@ func BenchmarkBuildBinaryQueryRequestToBuffer(b *testing.B) {
 		if buf.Len() == 0 {
 			b.Fatalf("empty payload")
 		}
+	}
+}
+
+func BenchmarkBuildFetchRawBlockRequest(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		envelope := client.GlobalEnvelopePool.Get()
+		buildFetchRawBlockRequestToBuffer(envelope.Msg, uint64(i+1), 42)
+		if envelope.Msg.Len() != 26 {
+			b.Fatalf("unexpected request length: %d", envelope.Msg.Len())
+		}
+		client.GlobalEnvelopePool.Put(envelope)
+	}
+}
+
+func BenchmarkBuildStmt2BindBinaryRequest(b *testing.B) {
+	for _, sizeKiB := range []int{1, 16, 64, 256, 1024} {
+		b.Run(fmt.Sprintf("%dKiB", sizeKiB), func(b *testing.B) {
+			payload := bytes.Repeat([]byte{0x42}, sizeKiB*1024)
+			b.ReportAllocs()
+			b.SetBytes(int64(len(payload)))
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				envelope := client.GlobalEnvelopePool.Get()
+				buildStmt2BindBinaryRequestToBuffer(envelope.Msg, uint64(i+1), 42, payload, proto.Stmt2BindAllColumns)
+				if envelope.Msg.Len() != 30+len(payload) {
+					b.Fatalf("unexpected request length: %d", envelope.Msg.Len())
+				}
+				client.GlobalEnvelopePool.Put(envelope)
+			}
+		})
 	}
 }
 

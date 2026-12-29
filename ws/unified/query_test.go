@@ -23,6 +23,7 @@
 package unified
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"testing"
@@ -30,6 +31,22 @@ import (
 	taosErrors "github.com/taosdata/driver-go/v3/errors"
 	"github.com/taosdata/driver-go/v3/ws/unified/proto"
 )
+
+func TestBuildFetchRawBlockRequestToBuffer(t *testing.T) {
+	var buf bytes.Buffer
+	for _, id := range []uint64{0x0102030405060708, 0} {
+		want := make([]byte, 26)
+		binary.LittleEndian.PutUint64(want, id)
+		binary.LittleEndian.PutUint64(want[8:], id+1)
+		binary.LittleEndian.PutUint64(want[16:], proto.FetchRawBlockMessage)
+		binary.LittleEndian.PutUint16(want[24:], proto.BinaryProtocolVersion1)
+
+		buildFetchRawBlockRequestToBuffer(&buf, id, id+1)
+		if !bytes.Equal(buf.Bytes(), want) {
+			t.Fatalf("got fetch request %x, want %x", buf.Bytes(), want)
+		}
+	}
+}
 
 func buildFetchRawBlockRespBytes(code uint32, msg string, completed bool, block []byte) []byte {
 	msgLen := len(msg)

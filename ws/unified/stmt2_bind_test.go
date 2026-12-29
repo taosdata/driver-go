@@ -23,35 +23,46 @@
 package unified
 
 import (
+	"bytes"
 	"encoding/binary"
+	"math"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+	"github.com/taosdata/driver-go/v3/ws/client"
 	"github.com/taosdata/driver-go/v3/ws/unified/proto"
 )
 
-// TestBuildStmt2BindBinaryRequest verifies the expected behavior for this scenario.
-func TestBuildStmt2BindBinaryRequest(t *testing.T) {
-	payload := []byte{1, 2, 3}
-	req := buildStmt2BindBinaryRequest(11, 22, payload, proto.Stmt2BindAllColumns)
-	if len(req) != 33 {
-		t.Fatalf("unexpected request length: %d", len(req))
+func TestBuildStmt2BindBinaryRequestToBuffer(t *testing.T) {
+	const reqID, stmtID = 0x0102030405060708, 0x1112131415161718
+	var buf bytes.Buffer
+	for _, tc := range []struct {
+		colIndex int32
+		encoded  uint32
+		payload  []byte
+	}{
+		{proto.Stmt2BindAllColumns, math.MaxUint32, []byte{1, 2, 3}},
+		{-2, math.MaxUint32, []byte{4}},
+		{0, 0, nil},
+		{0x01020304, 0x01020304, []byte{0, 0xff}},
+	} {
+		want := make([]byte, 30+len(tc.payload))
+		binary.LittleEndian.PutUint64(want, reqID)
+		binary.LittleEndian.PutUint64(want[8:], stmtID)
+		binary.LittleEndian.PutUint64(want[16:], proto.Stmt2BindMessage)
+		binary.LittleEndian.PutUint16(want[24:], proto.Stmt2BindProtocolVersion1)
+		binary.LittleEndian.PutUint32(want[26:], tc.encoded)
+		copy(want[30:], tc.payload)
+
+		buildStmt2BindBinaryRequestToBuffer(&buf, reqID, stmtID, tc.payload, tc.colIndex)
+		require.Equal(t, want, buf.Bytes(), "colIndex=%d", tc.colIndex)
 	}
-	if binary.LittleEndian.Uint64(req[0:8]) != 11 {
-		t.Fatalf("unexpected req id: %d", binary.LittleEndian.Uint64(req[0:8]))
-	}
-	if binary.LittleEndian.Uint64(req[8:16]) != 22 {
-		t.Fatalf("unexpected stmt id: %d", binary.LittleEndian.Uint64(req[8:16]))
-	}
-	if binary.LittleEndian.Uint64(req[16:24]) != proto.Stmt2BindMessage {
-		t.Fatalf("unexpected action: %d", binary.LittleEndian.Uint64(req[16:24]))
-	}
-	if binary.LittleEndian.Uint16(req[24:26]) != proto.Stmt2BindProtocolVersion1 {
-		t.Fatalf("unexpected protocol version: %d", binary.LittleEndian.Uint16(req[24:26]))
-	}
-	if binary.LittleEndian.Uint32(req[26:30]) != 0xFFFFFFFF {
-		t.Fatalf("unexpected col index: %d", binary.LittleEndian.Uint32(req[26:30]))
-	}
-	if req[30] != 1 || req[31] != 2 || req[32] != 3 {
-		t.Fatalf("unexpected payload: %v", req[30:])
-	}
+}
+
+func TestSendStmtBinaryRequestSummary(t *testing.T) {
+	// A stale runtime fails before sending and includes the full request metadata.
+	c := &Client{}
+	_, _, _, err := c.sendStmtBinaryWithRuntime(&client.Client{}, 11, 22, []byte{1, 2, 3}, proto.Stmt2BindAllColumns)
+	require.ErrorIs(t, err, client.ClosedError)
+	require.Contains(t, err.Error(), "binary_action=stmt2_bind req_id=11 stmt_id=22 version=1 col_index=all payload_len=33")
 }

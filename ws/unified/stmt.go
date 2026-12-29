@@ -558,9 +558,8 @@ func (s *Stmt) execOnceLocked(reqID int64, bindPayload []byte) (*proto.Stmt2Exec
 	}
 
 	bindReqID := uint64(common.GetReqID())
-	bindReq := buildStmt2BindBinaryRequest(bindReqID, s.id, bindPayload, proto.Stmt2BindAllColumns)
 	var bindResp proto.Stmt2BindResponse
-	if _, _, err = s.client.sendStmtBinaryAndDecode(runtime, bindReqID, bindReq, &bindResp); err != nil {
+	if _, _, err = s.client.sendStmtBinaryAndDecode(runtime, bindReqID, s.id, bindPayload, proto.Stmt2BindAllColumns, &bindResp); err != nil {
 		return nil, runtime, err
 	}
 
@@ -729,18 +728,16 @@ func (c *Client) sendStmtJSONWithRuntime(runtime *client.Client, reqID uint64, a
 	})
 }
 
-func (c *Client) sendStmtBinaryWithRuntime(runtime *client.Client, reqID uint64, reqPayload []byte) ([]byte, bool, uint64, error) {
+func (c *Client) sendStmtBinaryWithRuntime(runtime *client.Client, reqID uint64, stmtID uint64, bindPayload []byte, colIndex int32) ([]byte, bool, uint64, error) {
 	if runtime == nil {
 		return nil, false, 0, client.ClosedError
 	}
 	envelope := client.GlobalEnvelopePool.Get()
 	defer client.GlobalEnvelopePool.Put(envelope)
 	envelope.Type = websocket.BinaryMessage
-	envelope.Msg.Reset()
-	envelope.Msg.Grow(len(reqPayload))
-	envelope.Msg.Write(reqPayload)
+	buildStmt2BindBinaryRequestToBuffer(envelope.Msg, reqID, stmtID, bindPayload, colIndex)
 	return c.sendEnvelopeWithRuntimeWithSummaryFunc(runtime, reqID, envelope, c.config.ReadTimeout, ErrStmtMessageTimeout, func() string {
-		return buildStmtBinaryRequestSummary(reqID, reqPayload)
+		return buildStmtBinaryRequestSummary(reqID, envelope.Msg.Bytes())
 	})
 }
 
@@ -755,8 +752,8 @@ func (c *Client) sendStmtJSONAndDecode(runtime *client.Client, reqID uint64, act
 	return writeAcked, runtimeGen, nil
 }
 
-func (c *Client) sendStmtBinaryAndDecode(runtime *client.Client, reqID uint64, reqPayload []byte, resp responseWithCodeAndMessage) (bool, uint64, error) {
-	respBytes, writeAcked, runtimeGen, err := c.sendStmtBinaryWithRuntime(runtime, reqID, reqPayload)
+func (c *Client) sendStmtBinaryAndDecode(runtime *client.Client, reqID uint64, stmtID uint64, bindPayload []byte, colIndex int32, resp responseWithCodeAndMessage) (bool, uint64, error) {
+	respBytes, writeAcked, runtimeGen, err := c.sendStmtBinaryWithRuntime(runtime, reqID, stmtID, bindPayload, colIndex)
 	if err != nil {
 		return writeAcked, runtimeGen, err
 	}

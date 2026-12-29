@@ -174,12 +174,10 @@ func (r *ResultSet) fetchRawBlock(reqID int64) ([]byte, bool, error) {
 		return nil, false, err
 	}
 
-	payload := buildFetchRawBlockRequest(uint64(reqID), r.resultID)
 	envelope := client.GlobalEnvelopePool.Get()
 	defer client.GlobalEnvelopePool.Put(envelope)
 	envelope.Type = websocket.BinaryMessage
-	envelope.Msg.Reset()
-	_, _ = envelope.Msg.Write(payload)
+	buildFetchRawBlockRequestToBuffer(envelope.Msg, uint64(reqID), r.resultID)
 
 	respBytes, _, _, err := r.client.sendEnvelopeWithRuntimeWithSummaryFunc(r.runtime, uint64(reqID), envelope, r.client.config.ReadTimeout, ErrQueryMessageTimeout, func() string {
 		return buildFetchRawBlockRequestSummary(uint64(reqID), r.resultID)
@@ -376,14 +374,13 @@ func (r *ResultSet) ensureBoundRuntime() error {
 	return nil
 }
 
-// buildFetchRawBlockRequest builds a unified fetch_raw_block request payload.
-func buildFetchRawBlockRequest(reqID uint64, resultID uint64) []byte {
-	buf := bytes.NewBuffer(make([]byte, 0, 26))
+func buildFetchRawBlockRequestToBuffer(buf *bytes.Buffer, reqID uint64, resultID uint64) {
+	buf.Reset()
+	buf.Grow(26)
 	writeUint64(buf, reqID)
 	writeUint64(buf, resultID)
 	writeUint64(buf, proto.FetchRawBlockMessage)
 	writeUint16(buf, proto.BinaryProtocolVersion1)
-	return buf.Bytes()
 }
 
 // parseFetchRawBlockResponse parses a binary fetch_raw_block response.
