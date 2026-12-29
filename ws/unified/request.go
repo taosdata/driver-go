@@ -25,6 +25,7 @@ package unified
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"strings"
 	"time"
 
@@ -290,24 +291,19 @@ func fixedSummaryFunc(summary string) func() string {
 }
 
 func writeUint64(buffer *bytes.Buffer, v uint64) {
-	buffer.WriteByte(byte(v))
-	buffer.WriteByte(byte(v >> 8))
-	buffer.WriteByte(byte(v >> 16))
-	buffer.WriteByte(byte(v >> 24))
-	buffer.WriteByte(byte(v >> 32))
-	buffer.WriteByte(byte(v >> 40))
-	buffer.WriteByte(byte(v >> 48))
-	buffer.WriteByte(byte(v >> 56))
+	var tmp [8]byte
+	binary.LittleEndian.PutUint64(tmp[:], v)
+	buffer.Write(tmp[:])
 }
 
 func writeUint32(buffer *bytes.Buffer, v uint32) {
-	buffer.WriteByte(byte(v))
-	buffer.WriteByte(byte(v >> 8))
-	buffer.WriteByte(byte(v >> 16))
-	buffer.WriteByte(byte(v >> 24))
+	var tmp [4]byte
+	binary.LittleEndian.PutUint32(tmp[:], v)
+	buffer.Write(tmp[:])
 }
 
 func writeUint16(buffer *bytes.Buffer, v uint16) {
-	buffer.WriteByte(byte(v))
-	buffer.WriteByte(byte(v >> 8))
+	var tmp [2]byte
+	binary.LittleEndian.PutUint16(tmp[:], v)
+	buffer.Write(tmp[:])
 }

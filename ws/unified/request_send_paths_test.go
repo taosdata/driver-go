@@ -23,6 +23,7 @@
 package unified
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -30,6 +31,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/taosdata/driver-go/v3/ws/client"
 )
+
+func TestWriteUintLittleEndian(t *testing.T) {
+	var buf bytes.Buffer
+	buf.WriteByte(0xff)
+	writeUint64(&buf, 0x0807060504030201)
+	writeUint32(&buf, 0x0c0b0a09)
+	writeUint16(&buf, 0x0e0d)
+	require.Equal(t, []byte{0xff, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}, buf.Bytes())
+}
 
 func newClientWithRuntimeForRequestPathTest(t *testing.T) (*Client, *client.Client, uint64) {
 	t.Helper()
