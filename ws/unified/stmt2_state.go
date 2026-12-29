@@ -133,6 +133,9 @@ func (s *stmtCompatState) setRawBindData(bindData []*commonstmt.TaosStmt2BindDat
 		return nil
 	}
 	s.Query = nil
+	if len(bindData) == 1 {
+		return s.upsertTable(bindData[0])
+	}
 	if err := s.validateRawInsertBindDataNoMutation(bindData); err != nil {
 		return err
 	}
@@ -197,11 +200,11 @@ func (s *stmtCompatState) upsertTable(incoming *commonstmt.TaosStmt2BindData) er
 		s.Order = append(s.Order, key)
 		return nil
 	}
-	if current.Tags == nil && len(incoming.Tags) > 0 {
-		current.Tags = incoming.Tags
-	}
 	if len(current.Cols) != len(incoming.Cols) {
 		return newInvalidStateErrorf("col count not match for table %q, got %d expect %d", key, len(incoming.Cols), len(current.Cols))
+	}
+	if current.Tags == nil && len(incoming.Tags) > 0 {
+		current.Tags = incoming.Tags
 	}
 	for i := 0; i < len(current.Cols); i++ {
 		current.Cols[i] = append(current.Cols[i], incoming.Cols[i]...)
