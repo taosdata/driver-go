@@ -145,6 +145,7 @@ func TestStmtExecReplaysAfterWriteAckDisconnect(t *testing.T) {
 // TestStmtExecReplaysAfterBindWriteAckDisconnect verifies bind-stage replay.
 func TestStmtExecReplaysAfterBindWriteAckDisconnect(t *testing.T) {
 	var bindReadCount int32
+	binds := make(chan []byte, 2)
 	var execReadCount int32
 	var connCount int32
 
@@ -201,7 +202,11 @@ func TestStmtExecReplaysAfterBindWriteAckDisconnect(t *testing.T) {
 				if binary.LittleEndian.Uint64(msg[16:24]) != proto.Stmt2BindMessage {
 					continue
 				}
-				if atomic.AddInt32(&bindReadCount, 1) == 1 {
+				n := atomic.AddInt32(&bindReadCount, 1)
+				if n <= 2 {
+					binds <- msg
+				}
+				if n == 1 {
 					// Disconnect after the bind request has been read, before bind response.
 					_ = conn.UnderlyingConn().Close()
 					return
@@ -238,6 +243,12 @@ func TestStmtExecReplaysAfterBindWriteAckDisconnect(t *testing.T) {
 	require.NotNil(t, resp)
 	require.Equal(t, 1, resp.Affected)
 	require.Equal(t, int32(2), atomic.LoadInt32(&bindReadCount), "bind should be replayed after write-acked disconnect")
+	first, replay := <-binds, <-binds
+	require.NotEqual(t, first[:8], replay[:8], "replay needs a new request ID")
+	require.Equal(t, uint64(1), binary.LittleEndian.Uint64(first[8:16]))
+	require.NotEqual(t, uint64(1), stmt.id)
+	require.Equal(t, stmt.id, binary.LittleEndian.Uint64(replay[8:16]))
+	require.Equal(t, first[16:], replay[16:], "only request and statement IDs should change")
 	require.Equal(t, int32(1), atomic.LoadInt32(&execReadCount), "exec should only run after bind replay succeeds")
 	require.GreaterOrEqual(t, atomic.LoadInt32(&connCount), int32(2), "should reconnect after bind-stage disconnect")
 }
