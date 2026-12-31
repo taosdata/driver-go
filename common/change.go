@@ -31,9 +31,9 @@ import (
 func TimestampConvertToTime(timestamp int64, precision int) time.Time {
 	switch precision {
 	case PrecisionMilliSecond: // milli-second
-		return time.Unix(0, timestamp*1e6)
+		return time.Unix(timestamp/1e3, timestamp%1e3*1e6)
 	case PrecisionMicroSecond: // micro-second
-		return time.Unix(0, timestamp*1e3)
+		return time.Unix(timestamp/1e6, timestamp%1e6*1e3)
 	case PrecisionNanoSecond: // nano-second
 		return time.Unix(0, timestamp)
 	default:
@@ -43,25 +43,15 @@ func TimestampConvertToTime(timestamp int64, precision int) time.Time {
 }
 
 func TimestampConvertToTimeWithLocation(timestamp int64, precision int, loc *time.Location) time.Time {
-	switch precision {
-	case PrecisionMilliSecond: // milli-second
-		return time.Unix(0, timestamp*1e6).In(loc)
-	case PrecisionMicroSecond: // micro-second
-		return time.Unix(0, timestamp*1e3).In(loc)
-	case PrecisionNanoSecond: // nano-second
-		return time.Unix(0, timestamp).In(loc)
-	default:
-		s := fmt.Sprintln("unknown precision", precision, "timestamp", timestamp)
-		panic(s)
-	}
+	return TimestampConvertToTime(timestamp, precision).In(loc)
 }
 
 func TimeToTimestamp(t time.Time, precision int) (timestamp int64) {
 	switch precision {
 	case PrecisionMilliSecond:
-		return t.UnixNano() / 1e6
+		return t.Unix()*1e3 + int64(t.Nanosecond())/1e6
 	case PrecisionMicroSecond:
-		return t.UnixNano() / 1e3
+		return t.Unix()*1e6 + int64(t.Nanosecond())/1e3
 	case PrecisionNanoSecond:
 		return t.UnixNano()
 	default:

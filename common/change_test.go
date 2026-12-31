@@ -180,3 +180,25 @@ func TestTimestampConvertTotimeWithLocationPanic(t *testing.T) {
 		TimestampConvertToTimeWithLocation(1643068800000, 3, parisTimezone)
 	}, "TimestampConvertToTimeWithLocation should panic")
 }
+
+func TestTimestampOutsideUnixNanoRange(t *testing.T) {
+	loc := time.FixedZone("UTC+8", 8*60*60)
+	for _, tc := range []struct {
+		precision int
+		timestamp int64
+		want      time.Time
+	}{
+		{PrecisionMilliSecond, 10413792000123, time.Date(2300, 1, 1, 0, 0, 0, 123000000, time.UTC)},
+		{PrecisionMicroSecond, -11676095999876544, time.Date(1600, 1, 1, 0, 0, 0, 123456000, time.UTC)},
+	} {
+		assert.Equal(t, tc.timestamp, TimeToTimestamp(tc.want, tc.precision))
+		assert.Equal(t, tc.want, TimestampConvertToTime(tc.timestamp, tc.precision).UTC())
+		assert.Equal(t, tc.want.In(loc), TimestampConvertToTimeWithLocation(tc.timestamp, tc.precision, loc))
+	}
+}
+
+func TestTimeToTimestampBeforeEpoch(t *testing.T) {
+	justBeforeEpoch := time.Unix(0, -1)
+	assert.Equal(t, int64(-1), TimeToTimestamp(justBeforeEpoch, PrecisionMilliSecond))
+	assert.Equal(t, int64(-1), TimeToTimestamp(justBeforeEpoch, PrecisionMicroSecond))
+}
